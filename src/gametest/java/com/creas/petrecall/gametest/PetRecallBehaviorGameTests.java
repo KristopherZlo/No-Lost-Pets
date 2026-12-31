@@ -41,29 +41,27 @@ public final class PetRecallBehaviorGameTests {
 
     @GameTest(maxTicks = 40, environment = "pet_recall_gametest:isolated/nautilus_is_not_indexed_as_companion")
     public void nautilusIsNotIndexedAsCompanion(GameTestHelper context) {
-        assertNautilusExcluded(context, "minecraft:nautilus", false);
+        assertNautilusExcluded(context, TestEntityTypes.NAUTILUS, false);
     }
 
     @GameTest(maxTicks = 40, environment = "pet_recall_gametest:isolated/zombie_nautilus_is_not_indexed_as_companion")
     public void zombieNautilusIsNotIndexedAsCompanion(GameTestHelper context) {
-        assertNautilusExcluded(context, "minecraft:zombie_nautilus", false);
+        assertNautilusExcluded(context, TestEntityTypes.ZOMBIE_NAUTILUS, false);
     }
 
     @GameTest(maxTicks = 40, environment = "pet_recall_gametest:isolated/stale_nautilus_record_cannot_force_recall_mount")
     public void staleNautilusRecordCannotForceRecallMount(GameTestHelper context) {
-        assertNautilusExcluded(context, "minecraft:nautilus", true);
+        assertNautilusExcluded(context, TestEntityTypes.NAUTILUS, true);
     }
 
     @GameTest(maxTicks = 40, environment = "pet_recall_gametest:isolated/stale_zombie_nautilus_record_cannot_force_recall_mount")
     public void staleZombieNautilusRecordCannotForceRecallMount(GameTestHelper context) {
-        assertNautilusExcluded(context, "minecraft:zombie_nautilus", true);
+        assertNautilusExcluded(context, TestEntityTypes.ZOMBIE_NAUTILUS, true);
     }
 
-    @SuppressWarnings("unchecked")
-    private static void assertNautilusExcluded(GameTestHelper context, String typeId, boolean staleRecord) {
+    private static void assertNautilusExcluded(GameTestHelper context, EntityType<? extends AbstractNautilus> type,
+                                               boolean staleRecord) {
         Fixture f = new Fixture(context);
-        EntityType<AbstractNautilus> type = (EntityType<AbstractNautilus>)
-                BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(typeId));
         AbstractNautilus mount = context.spawnWithNoFreeWill(type, new BlockPos(1, 2, 1));
         mount.setTame(true, true);
         mount.setOwner(f.player);
@@ -106,6 +104,60 @@ public final class PetRecallBehaviorGameTests {
             f.cleanup(mount);
         }
         context.succeed();
+    }
+
+    @GameTest(maxTicks = 800, environment = "pet_recall_gametest:isolated/unloaded_nautilus_stays_in_water_during_auto_recall")
+    public void unloadedNautilusStaysInWaterDuringAutoRecall(GameTestHelper context) {
+        Fixture f = new Fixture(context);
+        ChunkPos chunk = new ChunkPos(4096 + REMOTE_CHUNK_SEQUENCE.getAndIncrement() * 4, 4096);
+        BlockPos pool = new BlockPos(chunk.getMinBlockX() + 8, f.player.blockPosition().getY(), chunk.getMinBlockZ() + 8);
+        AtomicReference<PetRecord> old = new AtomicReference<>();
+        AtomicReference<RecallSummary> result = new AtomicReference<>();
+        f.world.setChunkForced(chunk.x(), chunk.z(), true);
+        f.world.getChunk(chunk.x(), chunk.z());
+        context.failIfEver(() -> {
+            try {
+                f.service.onServerTick(f.world.getServer());
+                if (old.get() == null) {
+                    if (!VersionCompat.areChunkEntitiesLoaded(f.world, chunk)) return;
+                    f.world.setBlockAndUpdate(pool, Blocks.WATER.defaultBlockState());
+                    AbstractNautilus mount = TestEntityTypes.NAUTILUS.create(f.world, EntitySpawnReason.COMMAND);
+                    mount.snapTo(pool, 0, 0);
+                    mount.setNoAi(true);
+                    mount.setNoGravity(true);
+                    mount.setTame(true, true);
+                    mount.setOwner(f.player);
+                    mount.setOrderedToSit(false);
+                    check(context, f.world.addFreshEntity(mount), "Mount must spawn");
+                    old.set(PetRecord.fromEntity(f.world, mount, f.player.getUUID(), false, mount.getHealth()));
+                    f.world.setChunkForced(chunk.x(), chunk.z(), false);
+                    return;
+                }
+                UUID uuid = old.get().petUuid();
+                var index = PetIndexState.get(f.world.getServer());
+                if (result.get() == null) {
+                    if (f.service.isRecallActive(f.player.getUUID()) || VersionCompat.areChunkEntitiesLoaded(f.world, chunk)) return;
+                    check(context, f.world.getEntity(uuid) == null, "Mount must really unload before recall");
+                    index.put(old.get());
+                    check(context, f.service.recallSelectedPetsForPlayerAsyncSilent(f.player, List.of(old.get()), result::set),
+                            "Automatic batch must accept the stale record");
+                    return;
+                }
+                Entity mount = f.world.getEntity(uuid);
+                check(context, mount instanceof AbstractNautilus && mount.blockPosition().equals(pool),
+                        "Original mount must stay in the source pool");
+                check(context, !f.world.getFluidState(pool).isEmpty(), "Pool must still contain water");
+                check(context, result.get().skipped == 1 && result.get().recalled == 0, "Mount must be skipped");
+                check(context, index.getPet(uuid) == null, "Stale record must be removed after loading");
+                f.assertIdle();
+                f.cleanup(mount);
+                context.succeed();
+            } catch (RuntimeException | AssertionError error) {
+                f.world.setChunkForced(chunk.x(), chunk.z(), false);
+                f.service.clearRuntime();
+                throw error;
+            }
+        });
     }
 
     @GameTest(maxTicks = 40, environment = "pet_recall_gametest:isolated/duplicate_records_recall_one_entity_exactly_once")

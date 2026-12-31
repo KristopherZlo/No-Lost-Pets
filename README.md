@@ -107,7 +107,7 @@ All commands require admin/operator permission.
 - Vanilla `TamableAnimal` mobs are supported directly.
 - Many modded pets are supported if they expose normal owner UUID and sitting/follow signals in NBT.
 - Tamed mounts such as horses, donkeys, mules, llamas, camels, and similar `AbstractHorse` mobs are intentionally excluded.
-- Nautilus and zombie nautilus mounts are also excluded, even though they extend `TamableAnimal`.
+- Nautilus and zombie nautilus mounts are also excluded, even though they extend `TamableAnimal`. When a mount is loaded, its old index entry is discarded and the mount stays in place. See [PR #3 by depocoder](https://github.com/KristopherZlo/No-Lost-Pets/pull/3).
 
 ### Stale Record Handling
 
@@ -252,10 +252,10 @@ The suite is selected with `-Suite` in the PowerShell runner or `-Ppet_test_suit
 
 | Suite | Server cases | Purpose |
 | --- | ---: | --- |
-| `fast` | 28 | Command and behavior contracts, batch recovery, and one production trigger recalling 33 pets from five unloaded chunks in batches of 16, 16 and 1 |
-| `regression` | 46 | Fast cases plus unload timing, logout, death, respawn, portals, temporary failures, concurrent owners, physics, mixed species and a custom dimension |
+| `fast` | 33 | Command and behavior contracts, mount exclusions, batch recovery, and one production trigger recalling 33 pets from five unloaded chunks in batches of 16, 16 and 1 |
+| `regression` | 52 | Fast cases plus unload timing, logout, death, respawn, portals, temporary failures, concurrent owners, physics, mixed species and a custom dimension |
 | `stress` | 1 | Eight rounds of 256 pets, with ticket release, disk reload and UUID/state checks |
-| `full` | 47 | Regression and stress together |
+| `full` | 53 | Regression and stress together |
 
 For a daily check on one target, then a full release matrix:
 
